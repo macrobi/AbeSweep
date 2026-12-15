@@ -20,7 +20,8 @@ actor AdobeScanner {
         fileManager: FileManager = .default,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         systemLibrary: URL = URL(fileURLWithPath: "/Library"),
-        applicationRoots: [URL]? = nil
+        applicationRoots: [URL]? = nil,
+        systemRoot: URL = URL(fileURLWithPath: "/")
     ) {
         self.fileManager = fileManager
         self.home = home
@@ -33,7 +34,8 @@ actor AdobeScanner {
             fileManager: fileManager,
             home: home,
             systemLibrary: systemLibrary,
-            applicationRoots: self.applicationRoots
+            applicationRoots: self.applicationRoots,
+            systemRoot: systemRoot
         )
     }
 
@@ -48,11 +50,11 @@ actor AdobeScanner {
             category: .userData
         ))
         found.append(contentsOf: scanAdobeSupportContainer(
-            URL(fileURLWithPath: "/Library/Application Support/Adobe"),
+            systemLibrary.appendingPathComponent("Application Support/Adobe"),
             category: .sharedComponent
         ))
         found.append(contentsOf: scanAdobeSupportContainer(
-            URL(fileURLWithPath: "/Users/Shared/Adobe"),
+            pathPolicy.sharedFolder.appendingPathComponent("Adobe"),
             category: .sharedComponent
         ))
         found.append(contentsOf: scanContainerChildren(
@@ -68,7 +70,7 @@ actor AdobeScanner {
             reason: L10n.text("Adobe diagnosztikai napló.", "Adobe diagnostic log.")
         ))
         found.append(contentsOf: scanContainerChildren(
-            URL(fileURLWithPath: "/Library/Logs/Adobe"),
+            systemLibrary.appendingPathComponent("Logs/Adobe"),
             category: .log,
             risk: .low,
             reason: L10n.text("Rendszerszintű Adobe diagnosztikai napló.", "System-wide Adobe diagnostic log.")
@@ -109,7 +111,7 @@ actor AdobeScanner {
 
     private func exactCandidates() -> [Candidate] {
         [
-            Candidate(url: URL(fileURLWithPath: "/Library/Application Support/regid.1986-12.com.adobe"), category: .sharedComponent, risk: .medium, reason: L10n.text("Adobe-licencelési és termékregisztrációs adatok.", "Adobe licensing and product registration data.")),
+            Candidate(url: systemLibrary.appendingPathComponent("Application Support/regid.1986-12.com.adobe"), category: .sharedComponent, risk: .medium, reason: L10n.text("Adobe-licencelési és termékregisztrációs adatok.", "Adobe licensing and product registration data.")),
         ]
     }
 
@@ -507,14 +509,20 @@ struct AdobePathPolicy: @unchecked Sendable {
     private let home: URL
     private let systemLibrary: URL
     private let applicationRoots: [URL]
+    let sharedFolder: URL
+    private let receiptsFolder: URL
 
     init(
         fileManager: FileManager = .default,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         systemLibrary: URL = URL(fileURLWithPath: "/Library"),
-        applicationRoots: [URL]? = nil
+        applicationRoots: [URL]? = nil,
+        systemRoot: URL = URL(fileURLWithPath: "/")
     ) {
         self.home = home
+        self.sharedFolder = systemRoot.appendingPathComponent("Users/Shared")
+        // `/var` is a symbolic link, and symlinked parents are always refused.
+        self.receiptsFolder = systemRoot.appendingPathComponent("private/var/db/receipts")
         self.systemLibrary = systemLibrary
         self.applicationRoots = (applicationRoots ?? [
             URL(fileURLWithPath: "/Applications"),
@@ -540,9 +548,58 @@ struct AdobePathPolicy: @unchecked Sendable {
             AdobePatternRule(directory: systemLibrary.appendingPathComponent("LaunchDaemons"), category: .service, risk: .medium, reason: L10n.text("Rendszerszintű Adobe háttérszolgáltatás.", "System-wide Adobe background service."), matches: Self.isAdobeID),
             AdobePatternRule(directory: systemLibrary.appendingPathComponent("PrivilegedHelperTools"), category: .service, risk: .medium, reason: L10n.text("Emelt jogosultságú Adobe segédprogram.", "Privileged Adobe helper tool."), matches: Self.isAdobeID),
             AdobePatternRule(directory: systemLibrary.appendingPathComponent("Preferences"), category: .settings, risk: .medium, reason: L10n.text("Rendszerszintű Adobe-beállítás.", "System-wide Adobe setting."), matches: Self.isAdobeID),
-            AdobePatternRule(directory: systemLibrary.appendingPathComponent("Internet Plug-Ins"), category: .sharedComponent, risk: .medium, reason: L10n.text("Adobe böngésző- vagy PDF-bővítmény.", "Adobe browser or PDF plug-in."), matches: Self.isAdobeName),
-            AdobePatternRule(directory: systemLibrary.appendingPathComponent("StartupItems"), category: .service, risk: .medium, reason: L10n.text("Régi típusú Adobe indítási szolgáltatás.", "Legacy Adobe startup service."), matches: Self.isAdobeName)
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("Internet Plug-Ins"), category: .sharedComponent, risk: .medium, reason: L10n.text("Adobe böngésző- vagy PDF-bővítmény.", "Adobe browser or PDF plug-in."), matches: { $0.lowercased().hasPrefix("adobe") || Self.isAdobeID($0) }),
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("StartupItems"), category: .service, risk: .medium, reason: L10n.text("Régi típusú Adobe indítási szolgáltatás.", "Legacy Adobe startup service."), matches: Self.isAdobeName),
+            AdobePatternRule(directory: userLibrary.appendingPathComponent("Preferences/ByHost"), category: .settings, risk: .medium, reason: L10n.text("Adobe-beállítás, amely csak erre a gépre érvényes.", "Adobe setting that applies only to this Mac."), matches: Self.isAdobeID),
+            AdobePatternRule(directory: userLibrary.appendingPathComponent("Cookies"), category: .settings, risk: .medium, reason: L10n.text("Adobe-alkalmazás webes sütijei; bejelentkezési állapotot is tartalmazhatnak.", "Web cookies of an Adobe application; they may hold sign-in state."), matches: Self.isAdobeID),
+            AdobePatternRule(directory: userLibrary.appendingPathComponent("Preferences"), category: .settings, risk: .medium, reason: Self.macromediaReason, matches: Self.isMacromedia),
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("Application Support"), category: .sharedComponent, risk: .medium, reason: Self.macromediaReason, matches: Self.isMacromedia),
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("Caches"), category: .cache, risk: .low, reason: L10n.text("Rendszerszintű, újragenerálható Adobe gyorsítótár.", "System-wide, regenerable Adobe cache."), matches: Self.isAdobeName),
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("ScriptingAdditions"), category: .sharedComponent, risk: .medium, reason: L10n.text("Adobe AppleScript-kiegészítő.", "Adobe AppleScript addition."), matches: Self.isAdobeName),
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("Automator"), category: .sharedComponent, risk: .medium, reason: Self.saveAsPDFReason, matches: { $0.lowercased() == "save as adobe pdf.action" }),
+            AdobePatternRule(directory: systemLibrary.appendingPathComponent("PDF Services"), category: .sharedComponent, risk: .medium, reason: Self.saveAsPDFReason, matches: { $0.lowercased() == "save as adobe pdf.app" }),
+            AdobePatternRule(directory: sharedFolder, category: .sharedComponent, risk: .medium, reason: L10n.text("Adobe-hozzájárulási adatok minden felhasználóhoz.", "Adobe consent data shared by all users."), matches: { $0.lowercased() == "adobegcinfo" })
         ]
+    }
+
+    private static var macromediaReason: String {
+        L10n.text("Az Adobe Flash Player és elődeinek adatai.", "Data of Adobe Flash Player and its predecessors.")
+    }
+
+    private static var saveAsPDFReason: String {
+        L10n.text("Az Acrobat „Save as Adobe PDF” nyomtatási összetevője.", "Acrobat “Save as Adobe PDF” printing component.")
+    }
+
+    /// Wholesale moves of these roots are recognized only for legacy restores.
+    private var adobeContainers: [URL] {
+        [
+            home.appendingPathComponent("Library/Application Support/Adobe"),
+            home.appendingPathComponent("Library/Caches/Adobe"),
+            home.appendingPathComponent("Library/Logs/Adobe"),
+            systemLibrary.appendingPathComponent("Application Support/Adobe"),
+            systemLibrary.appendingPathComponent("Logs/Adobe"),
+            sharedFolder.appendingPathComponent("Adobe")
+        ]
+    }
+
+    func isAdobeContainer(_ path: String) -> Bool {
+        adobeContainers.contains { $0.path == path }
+    }
+
+    enum ServiceLocation {
+        case userAgent, systemAgent, daemon, helper
+
+        var isLaunchDirectory: Bool { self != .helper }
+    }
+
+    func serviceLocation(of path: String) -> ServiceLocation? {
+        let locations: [(URL, ServiceLocation)] = [
+            (home.appendingPathComponent("Library/LaunchAgents"), .userAgent),
+            (systemLibrary.appendingPathComponent("LaunchAgents"), .systemAgent),
+            (systemLibrary.appendingPathComponent("LaunchDaemons"), .daemon),
+            (systemLibrary.appendingPathComponent("PrivilegedHelperTools"), .helper)
+        ]
+        return locations.first { relativeComponents(of: path, below: $0.0)?.count == 1 }?.1
     }
 
     func secureScannedItem(_ item: CleanupItem) -> CleanupItem? {
@@ -576,7 +633,8 @@ struct AdobePathPolicy: @unchecked Sendable {
               let classification = classification(
                   for: item.path,
                   contentURL: sourceURL,
-                  bundleIdentifierHint: sourceURL == nil ? item.bundleIdentifier : nil
+                  bundleIdentifierHint: sourceURL == nil ? item.bundleIdentifier : nil,
+                  allowsLegacyItems: true
               ),
               classification.category == item.category,
               classification.scope == item.scope
@@ -630,12 +688,7 @@ struct AdobePathPolicy: @unchecked Sendable {
               classification.scope == item.scope
         else { return false }
 
-        let launchRoots = [
-            home.appendingPathComponent("Library/LaunchAgents"),
-            systemLibrary.appendingPathComponent("LaunchAgents"),
-            systemLibrary.appendingPathComponent("LaunchDaemons")
-        ]
-        return launchRoots.contains { relativeComponents(of: item.path, below: $0)?.count == 1 }
+        return serviceLocation(of: item.path)?.isLaunchDirectory == true
     }
 
     func isAllowedAdobeExecutablePath(_ path: String) -> Bool {
@@ -707,13 +760,29 @@ struct AdobePathPolicy: @unchecked Sendable {
     private func classification(
         for path: String,
         contentURL: URL?,
-        bundleIdentifierHint: String? = nil
+        bundleIdentifierHint: String? = nil,
+        allowsLegacyItems: Bool = false
     ) -> AdobePathClassification? {
         guard isAbsoluteAndNormalized(path) else { return nil }
+        if isAdobeContainer(path) {
+            guard allowsLegacyItems else { return nil }
+            if let contentURL {
+                guard isSafeContainer(contentURL),
+                      (try? contentURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                else { return nil }
+            }
+            return result(.sharedComponent, .low, .adobeProduct, nil)
+        }
+
         let url = URL(fileURLWithPath: path)
         let filename = url.lastPathComponent
         let bundleIdentifier = contentURL.flatMap(Bundle.init(url:))?.bundleIdentifier?.lowercased()
             ?? bundleIdentifierHint?.lowercased()
+
+        if let relative = relativeComponents(of: path, below: receiptsFolder) {
+            guard allowsLegacyItems, relative.count == 1, Self.isAdobeReceipt(filename) else { return nil }
+            return result(.sharedComponent, .medium, scope(for: path, bundleIdentifier: bundleIdentifier), bundleIdentifier)
+        }
 
         for root in applicationRoots {
             guard let relative = relativeComponents(of: path, below: root), !relative.isEmpty else { continue }
@@ -732,7 +801,7 @@ struct AdobePathPolicy: @unchecked Sendable {
         let supportRoots: [(URL, CleanupCategory)] = [
             (home.appendingPathComponent("Library/Application Support/Adobe"), .userData),
             (systemLibrary.appendingPathComponent("Application Support/Adobe"), .sharedComponent),
-            (URL(fileURLWithPath: "/Users/Shared/Adobe"), .sharedComponent)
+            (sharedFolder.appendingPathComponent("Adobe"), .sharedComponent)
         ]
         for (root, category) in supportRoots {
             guard let relative = relativeComponents(of: path, below: root),
@@ -914,6 +983,15 @@ struct AdobePathPolicy: @unchecked Sendable {
 
     static func isKnownAdobeSibling(_ name: String) -> Bool {
         name.lowercased() != "adobe" && isKnownAdobeComponent(name)
+    }
+
+    static func isMacromedia(_ name: String) -> Bool {
+        name.lowercased() == "macromedia"
+    }
+
+    static func isAdobeReceipt(_ name: String) -> Bool {
+        let value = name.lowercased()
+        return value.hasPrefix("com.adobe.") && (value.hasSuffix(".plist") || value.hasSuffix(".bom"))
     }
 
     static func isAdobeGroupContainer(_ name: String) -> Bool {

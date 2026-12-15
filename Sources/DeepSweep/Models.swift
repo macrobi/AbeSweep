@@ -150,14 +150,25 @@ struct CleanupSession: Codable, Sendable {
     }
 }
 
+enum HostsRestoreOutcome: Sendable, Equatable {
+    case notRequested, restored, alreadyOriginal, skipped, missing
+}
+
+struct CleanupRestoreResult: Sendable {
+    let restored: [CleanupItem]
+    let skipped: [CleanupItem]
+    let missing: [CleanupItem]
+    let hosts: HostsRestoreOutcome
+}
+
 struct QuarantineRecord: Identifiable, Sendable {
     let session: CleanupSession
     let availableItemCount: Int
     let hostsBackupAvailable: Bool
 
     var id: String { session.quarantinePath }
-    var restorableItemCount: Int { availableItemCount + (hostsBackupAvailable ? 1 : 0) }
-    var hasRestorableContent: Bool { restorableItemCount > 0 }
+    var availableContentCount: Int { availableItemCount + (hostsBackupAvailable ? 1 : 0) }
+    var hasAvailableContent: Bool { availableContentCount > 0 }
 }
 
 struct CleanupProgressState: Codable, Sendable {
@@ -173,6 +184,44 @@ struct CleanupRunContext: Sendable {
     let cancelURL: URL
     let logURL: URL
 
+    // Only the app writes reporting files. Never create an absent log or follow
+    // a replaced parent, and never wait for the other end of a named pipe.
+    static func appendLog(_ line: String, to url: URL) {
+        let fd = open(url.path, O_WRONLY | O_APPEND | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
+        guard fd >= 0 else { return }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(),
+              info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return }
+        try? handle.write(contentsOf: Data(line.utf8))
+    }
+
+    static func readProgress(from url: URL) -> CleanupProgressState? {
+        guard let data = regularFileData(at: url, limit: 128 * 1024) else { return nil }
+        return try? JSONDecoder().decode(CleanupProgressState.self, from: data)
+    }
+
+    func writeProgress(_ state: CleanupProgressState) throws {
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+        guard fd >= 0 else { throw CleanupError.invalidQuarantinePath }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(),
+              statusURL.deletingLastPathComponent().path == directory.path
+        else { throw CleanupError.invalidQuarantinePath }
+        let temporary = ".status-" + UUID().uuidString
+        let file = openat(fd, temporary, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, 0o600)
+        guard file >= 0 else { throw CleanupError.invalidQuarantinePath }
+        defer { unlinkat(fd, temporary, 0) }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        try handle.write(contentsOf: JSONEncoder().encode(state))
+        try handle.close()
+        guard renameat(fd, temporary, fd, statusURL.lastPathComponent) == 0 else {
+            throw CleanupError.invalidQuarantinePath
+        }
+    }
+
     static func create(
         items: [CleanupItem],
         hostsCleanup: HostsCleanupPlan? = nil,
@@ -182,7 +231,7 @@ struct CleanupRunContext: Sendable {
     ) throws -> CleanupRunContext {
         let stamp = ISO8601DateFormatter().string(from: Date())
             .replacingOccurrences(of: ":", with: "-")
-        let identifier = String(UUID().uuidString.prefix(6))
+        let identifier = UUID().uuidString
         // `FileManager.temporaryDirectory` is normally returned below `/var`.
         // On macOS `/var` is the system-owned alias of `/private/var`, while
         // privileged path validation intentionally rejects symlinked parents.
@@ -192,7 +241,9 @@ struct CleanupRunContext: Sendable {
         )
         let directory = temporaryRoot
             .appendingPathComponent("AbeSweep-\(identifier)", isDirectory: true)
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(
+            at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+        )
 
         let resolvedLogDirectory = logDirectory ?? fileManager.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/AbeSweep", isDirectory: true)

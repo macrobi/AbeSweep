@@ -1,5 +1,7 @@
 # Using AbeSweep
 
+This guide describes the current 1.4 / 10404 development source. The published DMG is the earlier 1.4 / 10400 release. The latest source still needs real-world administrator testing; see [development status](DEVELOPMENT.md).
+
 ## Before cleanup
 
 1. Save open documents.
@@ -40,11 +42,9 @@ Cleanup starts only after a second confirmation. Adobe document applications
 receive a normal quit request. AbeSweep does not force them to close; if one
 remains open, save the document, close the application, and try again.
 
-Before requesting application or service changes, AbeSweep validates the whole
-selection. A launch service is rejected if its plist, executable, or Adobe code
-signature cannot be validated. Selected files must also be on the same
-filesystem volume as the quarantine. If either check fails, no selected item is
-moved.
+Before requesting application or service changes, AbeSweep validates the selection and checks filesystem-volume boundaries. Files must be on the same volume as the quarantine; a failing preflight stops the move. System launch services must be verified before AbeSweep attempts to stop them with administrator authorization. Orphaned or unverifiable launch files can be moved as files, but are skipped during automatic restore.
+
+User LaunchAgent files can be moved while their processes continue running. Restoring those files does not automatically reload the jobs. Review the warning before cleanup and check the service state afterwards. New scans exclude installer receipts and retain Adobe root folders, offering individually recognized contents instead.
 
 Selected files are moved to:
 
@@ -74,8 +74,7 @@ quarantined content remains.
 Restore checks paths and identities again and refuses to overwrite a destination
 that has been recreated. If `/etc/hosts` changed after cleanup, AbeSweep leaves
 it untouched. A missing hosts backup does not block other remaining files, but
-missing content cannot be recreated. Review the log after any partial or failed
-restore.
+missing content cannot be recreated. The result separates restored, skipped and missing items and reports the hosts-file outcome. Review the log after any partial or failed restore. Unverifiable launch-service items remain in quarantine; a file being put back does not prove that the original Adobe service is working again.
 
 Every available quarantine payload must be on the same filesystem volume as the
 nearest existing parent of its restore destination. AbeSweep checks all of these
@@ -106,7 +105,7 @@ the hosts file, or Adobe account data. The contacted server can still see the IP
 address and ordinary request metadata, including an AbeSweep user-agent for the
 domain review.
 
-The official notarized AbeSweep 1.4 DMG is available
+The earlier official notarized AbeSweep 1.4 / 10400 DMG is available
 from [macadmin.hu](https://macadmin.hu) and as the identical file on this
 repository's GitHub Releases page. Sparkle continues to use the official
 `macadmin.hu` feed. Source builds retain that configuration unless changed.

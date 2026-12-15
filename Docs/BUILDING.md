@@ -1,12 +1,14 @@
 # Building AbeSweep
 
+The current source is **1.4 / 10404** and is not yet a verified public application release. Read [development status](DEVELOPMENT.md) before testing cleanup on a Mac.
+
 ## Requirements
 
 - macOS 14 or later
 - Xcode with the Swift 6 toolchain and macOS SDK
 - Internet access for the first Swift Package Manager resolution
 
-The project pins Sparkle 2.9.6 in both `Package.resolved` files. Keep those
+The project pins Sparkle 2.11.0 in both `Package.resolved` files. Keep those
 resolution files synchronized and do not upgrade dependencies as part of an
 unrelated change.
 
@@ -15,9 +17,7 @@ unrelated change.
 Open `AbeSweep.xcodeproj`, select the shared `AbeSweep` scheme and the **My Mac**
 destination, then use **Product > Build** or **Product > Test**.
 
-The public source export removes the original developer-team identifier from
-its copy of `project.pbxproj`. This transform does not modify the canonical
-project. Choose your own development team in Xcode only when a signed local run
+The public project leaves the developer-team setting empty. Choose your own development team in Xcode only when a signed local run
 requires it. Do not commit personal team or account metadata.
 
 For an unsigned command-line verification with all durable output kept inside

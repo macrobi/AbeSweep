@@ -65,8 +65,8 @@ struct HostsFileService: Sendable {
     func plan(content: String) -> HostsCleanupPlan? {
         let managedBlocks = analyzeManagedBlocks(in: content)
         guard !managedBlocks.malformed else { return nil }
-        let hadTrailingNewline = content.hasSuffix("\n")
-        let sourceLines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let sourceLines = splitLines(content)
+        let hadTrailingNewline = sourceLines.count > 1 && sourceLines.last == ""
         var matched = Set<String>()
         var insideManagedBlock = false
 
@@ -157,9 +157,12 @@ struct HostsFileService: Sendable {
         value.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
+    private func splitLines(_ content: String) -> [String] {
+        content.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }.map(String.init)
+    }
+
     private func hostnames(in content: String) -> [String] {
-        content.split(separator: "\n", omittingEmptySubsequences: false).flatMap { rawLine -> [String] in
-            let line = String(rawLine)
+        splitLines(content).flatMap { line -> [String] in
             let dataPart = line.firstIndex(of: "#").map { String(line[..<$0]) } ?? line
             let tokens = dataPart.split(whereSeparator: \.isWhitespace).map(String.init)
             guard tokens.count >= 2, isIPAddress(tokens[0]) else { return [] }
@@ -173,8 +176,8 @@ struct HostsFileService: Sendable {
         entryCount: Int,
         contentOutsideBlocks: String
     ) {
-        let hadTrailingNewline = content.hasSuffix("\n")
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = splitLines(content)
+        let hadTrailingNewline = lines.count > 1 && lines.last == ""
         var outside: [String] = []
         var inside = false
         var malformed = false

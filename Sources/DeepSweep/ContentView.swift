@@ -16,7 +16,7 @@ struct ContentView: View {
                     openFullDiskAccessSettings: model.openFullDiskAccessSettings,
                     fullDiskAccessStatus: model.fullDiskAccessStatus,
                     quarantineCount: model.quarantineRecords.count,
-                    restorableQuarantineCount: model.restorableQuarantineCount,
+                    quarantineCountWithContent: model.quarantineCountWithContent,
                     noticeMessage: model.noticeMessage,
                     showQuarantines: model.showQuarantineManager
                 )
@@ -60,14 +60,14 @@ struct ContentView: View {
         } message: {
             Text(model.fullDiskAccessConfirmationMessage ?? "")
         }
-        .alert(L10n.text("Sikeres visszaállítás", "Restore Successful"), isPresented: Binding(
-            get: { model.restoreSuccessMessage != nil },
-            set: { if !$0 { model.dismissRestoreSuccess() } }
+        .alert(L10n.text("Visszaállítás eredménye", "Restore Result"), isPresented: Binding(
+            get: { model.restoreResultMessage != nil },
+            set: { if !$0 { model.dismissRestoreResult() } }
         )) {
-            Button(L10n.text("Később", "Later"), role: .cancel) { model.dismissRestoreSuccess() }
+            Button(L10n.text("Rendben", "OK"), role: .cancel) { model.dismissRestoreResult() }
             Button(L10n.text("Új vizsgálat", "Rescan")) { model.rescanAfterRestore() }
         } message: {
-            Text(model.restoreSuccessMessage ?? "")
+            Text(model.restoreResultMessage ?? "")
         }
         .sheet(isPresented: $model.showingLog) {
             LogView(model: model)
@@ -138,7 +138,7 @@ private struct WelcomeView: View {
     let openFullDiskAccessSettings: () -> Void
     let fullDiskAccessStatus: FullDiskAccessStatus
     let quarantineCount: Int
-    let restorableQuarantineCount: Int
+    let quarantineCountWithContent: Int
     let noticeMessage: String?
     let showQuarantines: () -> Void
     @State private var showingSecretSweep = false
@@ -242,8 +242,8 @@ private struct WelcomeView: View {
                 Button(action: showQuarantines) {
                     Label(
                         L10n.text(
-                            "Karanténbejegyzések kezelése (\(quarantineCount), ebből \(restorableQuarantineCount) visszaállítható)…",
-                            "Manage Quarantine Records (\(quarantineCount), \(restorableQuarantineCount) restorable)…"
+                            "Karanténbejegyzések kezelése (\(quarantineCount), ebből \(quarantineCountWithContent) tartalmaz fájlt)…",
+                            "Manage Quarantine Records (\(quarantineCount), \(quarantineCountWithContent) with files)…"
                         ),
                         systemImage: "archivebox"
                     )
@@ -625,7 +625,7 @@ private struct ResultsView: View {
                     action: model.showQuarantineManager
                 )
             }
-            Button(L10n.text("Eltávolítás…", "Remove…")) { model.showingConfirmation = true }
+            Button(L10n.text("Eltávolítás…", "Remove…"), action: model.prepareCleanupConfirmation)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .tint(.indigo)
@@ -650,8 +650,8 @@ private struct QuarantineManagerView: View {
                     Text(L10n.text("AbeSweep-karanténok", "AbeSweep Quarantines"))
                         .font(.title2.bold())
                     Text(L10n.text(
-                        "A lista a ténylegesen visszaállítható adatot és a csak jegyzékként megmaradt munkameneteket is megkülönbözteti",
-                        "The list distinguishes actually restorable data from sessions that remain only as records"
+                        "A lista jelzi, mely munkamenetekben maradtak karanténfájlok.",
+                        "See which sessions still contain quarantined files."
                     ))
                     .foregroundStyle(.secondary)
                 }
@@ -665,8 +665,8 @@ private struct QuarantineManagerView: View {
                     L10n.text("Nincs megőrzött karantén", "No Saved Quarantine"),
                     systemImage: "archivebox",
                     description: Text(L10n.text(
-                        "Nincs visszaállítható vagy végleg törölhető AbeSweep-munkamenet.",
-                        "There is no AbeSweep session available to restore or permanently delete."
+                        "Nincs megőrzött AbeSweep-munkamenet.",
+                        "There are no saved AbeSweep sessions."
                     ))
                 )
             } else {
@@ -675,27 +675,27 @@ private struct QuarantineManagerView: View {
                         ForEach(model.quarantineRecords) { record in
                             let session = record.session
                             HStack(spacing: 14) {
-                                Image(systemName: record.hasRestorableContent ? "shippingbox.fill" : "doc.text.magnifyingglass")
+                                Image(systemName: record.hasAvailableContent ? "shippingbox.fill" : "doc.text.magnifyingglass")
                                     .font(.title2)
-                                    .foregroundStyle(record.hasRestorableContent ? .orange : .secondary)
+                                    .foregroundStyle(record.hasAvailableContent ? .orange : .secondary)
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(session.createdAt.formatted(date: .abbreviated, time: .shortened))
                                         .font(.headline)
-                                    if record.hasRestorableContent {
+                                    if record.hasAvailableContent {
                                         Label(
                                             L10n.text(
-                                                "\(record.restorableItemCount) ténylegesen visszaállítható elem",
-                                                "\(record.restorableItemCount) actually restorable item(s)"
+                                                "\(record.availableContentCount) elérhető elem a karanténban",
+                                                "Items in quarantine: \(record.availableContentCount)"
                                             ),
-                                            systemImage: "arrow.uturn.backward.circle.fill"
+                                            systemImage: "shippingbox"
                                         )
                                         .font(.caption)
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(.secondary)
                                     } else {
                                         Label(
                                             L10n.text(
-                                                "Csak jegyzék/naplóhivatkozás maradt – nincs visszaállítható fájl",
-                                                "Record/log reference only — no files can be restored"
+                                                "Csak jegyzék és naplóhivatkozás érhető el",
+                                                "Only the record and log reference are available"
                                             ),
                                             systemImage: "exclamationmark.triangle.fill"
                                         )
@@ -999,6 +999,13 @@ private struct ConfirmationView: View {
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 440)
+                    if let warning = model.launchJobWarning {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .padding(12)
+                            .frame(maxWidth: 455, alignment: .leading)
+                            .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                    }
                     if model.isCreativeCloudOnlySelection {
                         Label(L10n.text("A Photoshop és a többi Adobe-alkalmazás megmarad, de az újratelepítésig nem biztos, hogy elindul.", "Photoshop and other Adobe applications are preserved, but may not launch until Creative Cloud is reinstalled."), systemImage: "arrow.clockwise.circle.fill")
                             .foregroundStyle(.indigo)
@@ -1127,19 +1134,19 @@ private struct ConfirmationView: View {
         }
         if model.selectedItems.isEmpty && model.cleanAdobeHosts {
             return L10n.text(
-                "A kijelölt Adobe-bejegyzések kikerülnek a /etc/hosts fájlból. Az eredeti hosts fájl visszaállítható másolata a karanténba kerül.",
-                "The selected Adobe entries will be removed from /etc/hosts. A restorable copy of the original hosts file will be stored in quarantine."
+                "A kijelölt Adobe-bejegyzések kikerülnek a /etc/hosts fájlból. Az eredeti hosts fájl másolata a karanténba kerül.",
+                "The selected Adobe entries will be removed from /etc/hosts. A copy of the original hosts file will be stored in quarantine."
             )
         }
         if model.cleanAdobeHosts {
             return L10n.text(
-                "\(model.selectedOperationCount) elem (\(model.selectedSizeText)) érintett. Az alkalmazásfájlok és az eredeti hosts fájl visszaállítható karanténba kerülnek.",
-                "\(model.selectedOperationCount) item(s) (\(model.selectedSizeText)) are affected. Application files and the original hosts file will be placed in restorable quarantine."
+                "\(model.selectedOperationCount) elem (\(model.selectedSizeText)) érintett. Az alkalmazásfájlok és az eredeti hosts fájl másolata a karanténba kerülnek.",
+                "\(model.selectedOperationCount) item(s) (\(model.selectedSizeText)) are affected. Application files and a copy of the original hosts file will be stored in quarantine."
             )
         }
         return L10n.text(
-            "\(model.selectedItems.count) elem (\(model.selectedSizeText)) kikerül az aktív rendszerből. Az érintett alkalmazások bezáródnak, a fájlok pedig visszaállítható karanténba kerülnek.",
-            "\(model.selectedItems.count) item(s) (\(model.selectedSizeText)) will be removed from the active system. Affected applications will close and the files will be placed in a restorable quarantine."
+            "\(model.selectedItems.count) elem (\(model.selectedSizeText)) kikerül az aktív rendszerből. Az AbeSweep kéri az érintett alkalmazások bezárását, és a fájlokat karanténba helyezi.",
+            "\(model.selectedItems.count) item(s) (\(model.selectedSizeText)) will be removed from the active system. AbeSweep asks affected applications to close and moves the files into quarantine."
         )
     }
 }
@@ -1310,7 +1317,7 @@ private struct HelpView: View {
                 ),
                 HelpSectionCopy(
                     title: "4. Eltávolítás és folyamatjelzés",
-                    body: "Az AbeSweep megerősítést és szükség esetén macOS-rendszergazdai engedélyt kér. Az eltávolítás előtt felismeri a futó Adobe-alkalmazásokat és az olyan Creative Cloud-háttérfolyamatokat, mint a CCXProcess és a CoreSync. Szabályos bezárást kér, és nem kényszeríti a szerkesztőprogramok leállítását. Ha egy alkalmazás nyitva marad, például mentési ablakot mutat, a takarítás leáll. Mentsd el a munkádat, zárd be az alkalmazást, majd próbáld újra. A kijelölt és biztonságosan ellenőrzött Adobe-indítási szolgáltatásokat rendszergazdai engedéllyel megkísérli leállítani. A nem leállítható háttérfolyamatokat a napló jelzi. Ezek az események bekerülnek a naplóba. A folyamatjelző mutatja az elkészült elemek arányát és az éppen feldolgozott fájl útvonalát. A kijelölt elemek először nem véglegesen törlődnek, hanem visszaállítható karanténba kerülnek."
+                    body: "Az AbeSweep megerősítést és szükség esetén macOS-rendszergazdai engedélyt kér. Az eltávolítás előtt felismeri a futó Adobe-alkalmazásokat és az olyan Creative Cloud-háttérfolyamatokat, mint a CCXProcess és a CoreSync. Szabályos bezárást kér, és nem kényszeríti a szerkesztőprogramok leállítását. Ha egy alkalmazás nyitva marad, például mentési ablakot mutat, a takarítás leáll. Mentsd el a munkádat, zárd be az alkalmazást, majd próbáld újra. Az AbeSweep rendszergazdai engedéllyel megkísérli leállítani a kijelölt, ellenőrzött rendszerszintű indítási szolgáltatásokat. A ~/Library/LaunchAgents mappában lévő kijelölt felhasználói indítófájlokat karanténba mozgatja. A megerősítő lap név szerint jelzi a felhasználói és a nem igazolható indítófájlokat. A hozzájuk tartozó folyamatok tovább futhatnak. A nem igazolható indítófájlok automatikus visszaállítása nem garantált. A napló rögzíti a leállítási kísérleteket. A folyamatjelző mutatja az elkészült elemek arányát és az éppen feldolgozott fájl útvonalát. A kijelölt elemek először a karanténba kerülnek."
                 ),
                 HelpSectionCopy(
                     title: "5. Teljes lemezhozzáférés",
@@ -1322,7 +1329,7 @@ private struct HelpView: View {
                 ),
                 HelpSectionCopy(
                     title: "7. Karantén, napló és visszaállítás",
-                    body: "A karantén a ~/Library/Application Support/AbeSweep/Quarantine mappában őrzi az eltávolított elemeket, ezért azok addig továbbra is foglalnak lemezterületet. A Karanténbejegyzések kezelése lista újraindítás után is megmutatja a munkameneteket, de külön megszámolja a ténylegesen még meglévő visszaállítható fájlokat. A „Csak jegyzék/naplóhivatkozás maradt” figyelmeztetés azt jelenti, hogy az eredeti fájlok már nincsenek a karanténban: ez a bejegyzés önmagában nem biztonsági másolat, és nem állítható vissza. A részletes napló külön, a ~/Library/Logs/AbeSweep mappában marad. A korábbi AbeSweep-verziók /Users/Shared alatti karanténjai továbbra is támogatottak. A Visszaállítás csak a ténylegesen még meglévő karanténelemeknél érhető el. Hiányzó hosts-mentés esetén a többi meglévő elem továbbra is visszaállítható; hiányzó adatot az AbeSweep nem tud pótolni. A sikeres visszaállítás után új vizsgálat indítható. A ki nem jelölt üres szülőmappák megmaradhatnak, így az eredeti jogosultságaik is megőrződnek."
+                    body: "A karantén a ~/Library/Application Support/AbeSweep/Quarantine mappában őrzi az eltávolított elemeket, ezért azok addig továbbra is foglalnak lemezterületet. A Karanténbejegyzések kezelése lista újraindítás után is megmutatja a munkameneteket, és jelzi, hány fájl érhető még el. A csak jegyzékből és naplóhivatkozásból álló bejegyzéshez nincs elérhető karanténfájl. A részletes napló külön, a ~/Library/Logs/AbeSweep mappában marad. A korábbi AbeSweep-verziók /Users/Shared alatti karanténjai továbbra is támogatottak. Az AbeSweep visszaállításkor ellenőrzi az elérhető fájlokat. Megkísérli újra betölteni az ellenőrzött rendszerszintű indítási szolgáltatásokat. A felhasználói indítófájl visszaállításakor az indítási feladat nem töltődik újra automatikusan. A nem igazolható szolgáltatások a karanténban maradnak. Az eredmény jelzi a ténylegesen visszahelyezett, a hiányzó és a kihagyott elemeket, valamint a hosts fájl állapotát. Az Adobe gyökérmappái megmaradnak, a vizsgálat a bennük lévő, felismerhető elemeket egyenként kínálja fel."
                 ),
                 HelpSectionCopy(
                     title: "8. Karantén végleges törlése",
@@ -1365,7 +1372,7 @@ private struct HelpView: View {
                 ),
                 HelpSectionCopy(
                     title: "4. Removal and progress",
-                    body: "AbeSweep asks for confirmation and, when required, macOS administrator authorization. Before removal, it detects running Adobe applications and Creative Cloud background processes such as CCXProcess and CoreSync. It requests normal termination and never forces document applications to quit. If an application stays open, for example to display a save dialog, cleanup stops. Save your work, close the application, then try again. It attempts to stop selected, validated Adobe launch services with administrator authorization. Background processes that could not be stopped are recorded in the log. These events are recorded in the log. The progress indicator shows the completed proportion and the path of the file currently being processed. Selected items are first moved into a restorable quarantine instead of being deleted immediately."
+                    body: "AbeSweep asks for confirmation and, when required, macOS administrator authorization. Before removal, it detects running Adobe applications and Creative Cloud background processes such as CCXProcess and CoreSync. It requests normal termination and never forces document applications to quit. If an application stays open, for example to display a save dialog, cleanup stops. Save your work, close the application, then try again. With administrator authorization, AbeSweep attempts to stop selected, verified system-wide launch services. It moves selected user launch files in ~/Library/LaunchAgents to quarantine. The confirmation sheet names user launch files and any launch files that could not be verified. Their processes may keep running. Automatic restoration of unverified launch files is not guaranteed. Termination attempts are recorded in the log. The progress indicator shows the completed proportion and the path of the file currently being processed. Selected items are moved to quarantine first."
                 ),
                 HelpSectionCopy(
                     title: "5. Full Disk Access",
@@ -1377,7 +1384,7 @@ private struct HelpView: View {
                 ),
                 HelpSectionCopy(
                     title: "7. Quarantine, log, and restore",
-                    body: "Quarantine stores removed items in ~/Library/Application Support/AbeSweep/Quarantine, so they continue to occupy disk space until permanently deleted. Manage Quarantine Records continues to show sessions after the app restarts, but it separately counts files that are actually still present and restorable. A “Record/log reference only” warning means the original files are no longer in quarantine: that record alone is not a backup and cannot be restored. The detailed log is stored separately in ~/Library/Logs/AbeSweep. Quarantines created by earlier AbeSweep versions under /Users/Shared remain supported. Restore is enabled only when actual quarantined content remains. A missing hosts backup does not block restoration of other remaining items; AbeSweep cannot recreate missing data. After a successful restore, you can start a new scan. Unselected empty parent directories may remain to preserve their original permissions."
+                    body: "Quarantine stores removed items in ~/Library/Application Support/AbeSweep/Quarantine, so they continue to occupy disk space until permanently deleted. Manage Quarantine Records shows saved sessions after the app restarts and counts the files still available in each session. Entries with only a record and log reference have no available quarantine files. The detailed log is stored separately in ~/Library/Logs/AbeSweep. Quarantines created by earlier AbeSweep versions under /Users/Shared remain supported. AbeSweep checks available files during restore. It attempts to reload verified system-wide launch services. Restored user launch files are not reloaded automatically. Services that cannot be verified stay in quarantine. The result reports the items actually restored, missing or skipped items, and the hosts file outcome. Adobe root folders are kept, and scans offer recognized items inside those folders individually."
                 ),
                 HelpSectionCopy(
                     title: "8. Permanently delete quarantine",
@@ -1452,10 +1459,10 @@ private struct CompletionView: View {
                     .disabled(model.quarantinePermanentlyDeleted || model.isPermanentlyDeletingQuarantine)
                 Button(L10n.text("Napló megtekintése", "View Log"), systemImage: "doc.text.magnifyingglass", action: model.showLog)
                     .disabled(!model.hasLog)
-                Button(L10n.text("Visszaállítás…", "Restore…"), systemImage: "arrow.uturn.backward") {
+                Button(L10n.text("Visszaállítás megkísérlése…", "Attempt Restore…"), systemImage: "arrow.uturn.backward") {
                     showingRestoreConfirmation = true
                 }
-                .disabled(!model.canRestoreLastSession || model.isPermanentlyDeletingQuarantine)
+                .disabled(!model.canAttemptRestoreLastSession || model.isPermanentlyDeletingQuarantine)
                 Button(L10n.text("Új vizsgálat", "New Scan"), systemImage: "arrow.clockwise", action: model.scan)
                     .buttonStyle(.borderedProminent)
                     .tint(.indigo)
@@ -1466,7 +1473,7 @@ private struct CompletionView: View {
                     .font(.callout)
                     .foregroundStyle(.green)
             } else {
-                if model.lastQuarantineRecord?.hasRestorableContent == false {
+                if model.lastQuarantineRecord?.hasAvailableContent == false {
                     Label(
                         L10n.text(
                             "Ez a bejegyzés már csak jegyzéket és naplóhivatkozást tartalmaz. Az eltávolított eredeti fájlok nincsenek a karanténban, ezért visszaállítás nem lehetséges.",
@@ -1496,11 +1503,14 @@ private struct CompletionView: View {
             }
         }
         .padding(40)
-        .alert(L10n.text("Mindent visszaállítasz?", "Restore Everything?"), isPresented: $showingRestoreConfirmation) {
+        .alert(L10n.text("Megkísérled a visszaállítást?", "Attempt to Restore?"), isPresented: $showingRestoreConfirmation) {
             Button(L10n.text("Mégse", "Cancel"), role: .cancel) { }
             Button(L10n.text("Visszaállítás", "Restore")) { model.restoreLastSession() }
         } message: {
-            Text(L10n.text("A karantén elemei visszakerülnek az eredeti helyükre, az ellenőrzött háttérszolgáltatások újraindítását megkísérli, és ha volt hosts-takarítás, annak biztonsági másolata is visszaáll. A hosts fájl későbbi módosítását az AbeSweep nem írja felül.", "Quarantined items will return to their original locations, validated background services will be restarted where possible, and any hosts backup will also be restored. AbeSweep will not overwrite a hosts file changed after cleanup."))
+            Text(L10n.text(
+                "Az AbeSweep ellenőrzi az elérhető karanténfájlokat, és megkísérli visszahelyezni a biztonságosan visszaállítható elemeket. A nem igazolható szolgáltatások a karanténban maradnak. A hosts fájl későbbi módosításait megőrzi.",
+                "AbeSweep checks the available quarantine files and attempts to return the items that can be restored safely. Unverified services remain in quarantine. Changes made to the hosts file after cleanup are preserved."
+            ))
         }
         .alert(L10n.text("Végleg törlöd a karantént?", "Permanently Delete Quarantine?"), isPresented: $showingPermanentDeleteConfirmation) {
             Button(L10n.text("Mégse", "Cancel"), role: .cancel) { }
@@ -1516,19 +1526,22 @@ private struct CompletionView: View {
         if model.quarantinePermanentlyDeleted {
             return L10n.text("A takarítás befejeződött, és a karantén tartalma is véglegesen törlődött. Az AbeSweep naplója továbbra is megtekinthető.", "Cleanup is complete and the quarantine was permanently deleted. The AbeSweep log remains available.")
         }
-        if model.lastSessionWasCreativeCloudOnly {
-            return L10n.text("A Creative Cloud helyi összetevői eltűntek, a személyes fájlok és Adobe-alkalmazások megmaradtak. Most tisztán újratelepítheted a Creative Cloudot.", "Local Creative Cloud components were removed while personal files and Adobe applications were preserved. You can now perform a clean Creative Cloud reinstall.")
-        }
-        if model.lastQuarantineRecord?.hasRestorableContent == false {
+        let count = model.lastQuarantineRecord?.availableContentCount ?? 0
+        guard count > 0 else {
             return L10n.text(
-                "A korábbi művelet jegyzéke megvan, de tényleges karanténfájl már nincs benne. A külön AbeSweep-napló ettől még megtekinthető lehet.",
-                "The earlier operation record exists, but it no longer contains actual quarantined files. The separate AbeSweep log may still be available for review."
+                "Ehhez a művelethez nincs elérhető karanténfájl. A külön napló megtekinthető, ha elérhető.",
+                "No quarantine files are available for this operation. The separate log may still be available."
             )
         }
-        let count = model.lastQuarantineRecord?.restorableItemCount ?? 0
+        if model.lastSessionWasCreativeCloudOnly {
+            return L10n.text(
+                "\(count) Creative Cloud-elem érhető el a karanténban. Tartsd meg a karantént, amíg ellenőrzöd az újratelepítést.",
+                "\(count) Creative Cloud item(s) in quarantine. Keep the quarantine while you verify the reinstallation."
+            )
+        }
         return L10n.text(
-            "\(count) elem kikerült az aktív rendszerből. A karantén megmarad, amíg meg nem győződtél róla, hogy minden megfelelően működik.",
-            "\(count) item(s) were removed from the active system. Keep the quarantine until you have confirmed that everything works correctly."
+            "\(count) elem érhető el a karanténban. Tartsd meg a karantént, amíg meg nem győződtél róla, hogy minden megfelelően működik.",
+            "\(count) item(s) in quarantine. Keep the quarantine until you have confirmed that everything works correctly."
         )
     }
 }

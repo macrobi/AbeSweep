@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var lastSession: CleanupSession?
     @Published var showingConfirmation = false
+    @Published private(set) var launchJobWarning: String?
     @Published var cleanupCompleted = 0
     @Published var cleanupTotal = 0
     @Published var cleanupCurrentPath = ""
@@ -41,7 +42,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var quarantineRecords: [QuarantineRecord] = []
     @Published private(set) var fullDiskAccessStatus: FullDiskAccessStatus = .unknown
     @Published var fullDiskAccessConfirmationMessage: String?
-    @Published var restoreSuccessMessage: String?
+    @Published private(set) var restoreResultMessage: String?
     @Published private(set) var errorOffersFullDiskAccessSettings = false
     @Published var isPermanentlyDeletingQuarantine = false
     @Published private(set) var quarantinePermanentlyDeleted = false
@@ -113,13 +114,13 @@ final class AppModel: ObservableObject {
     }
     var hasLog: Bool { lastLogURL != nil }
     var hasQuarantines: Bool { !quarantineRecords.isEmpty }
-    var restorableQuarantineCount: Int { quarantineRecords.filter(\.hasRestorableContent).count }
+    var quarantineCountWithContent: Int { quarantineRecords.filter(\.hasAvailableContent).count }
     var lastQuarantineRecord: QuarantineRecord? {
         guard let lastSession else { return nil }
         return cleanupService.quarantineRecord(for: lastSession)
     }
-    var canRestoreLastSession: Bool {
-        !quarantinePermanentlyDeleted && (lastQuarantineRecord?.hasRestorableContent == true)
+    var canAttemptRestoreLastSession: Bool {
+        !quarantinePermanentlyDeleted && (lastQuarantineRecord?.hasAvailableContent == true)
     }
     var domainCatalogVersion: String { AdobeDomainCatalog.current.version }
     var lastQuarantineBasePath: String {
@@ -213,6 +214,43 @@ final class AppModel: ObservableObject {
             selectedIDs.insert(item.id)
         }
         preset = .custom
+    }
+
+    func prepareCleanupConfirmation() {
+        guard !isBusy, hasSelectedOperation else { return }
+        let selection = selectedItems
+        launchJobWarning = Self.launchJobWarning(
+            for: selection,
+            unverified: cleanupService.unverifiedLaunchJobs(in: selection)
+        )
+        showingConfirmation = true
+    }
+
+    nonisolated static func launchJobWarning(
+        for selection: [CleanupItem],
+        unverified: [CleanupItem],
+        pathPolicy: AdobePathPolicy = AdobePathPolicy()
+    ) -> String? {
+        var warnings: [String] = []
+        if !unverified.isEmpty {
+            let names = unverified.map(\.displayName).joined(separator: "\n")
+            warnings.append(L10n.text(
+                "Az alábbi indítófájlokat nem sikerült igazolni. A hozzájuk tartozó folyamatok eltávolítás után is futhatnak, és az automatikus visszaállításuk nem garantált.\n\n\(names)",
+                "These launch files could not be verified. Their processes may keep running after removal, and automatic restoration is not guaranteed.\n\n\(names)"
+            ))
+        }
+
+        let userAgents = selection.filter {
+            $0.category == .service && pathPolicy.serviceLocation(of: $0.path) == .userAgent
+        }
+        if !userAgents.isEmpty {
+            let names = userAgents.map(\.displayName).joined(separator: "\n")
+            warnings.append(L10n.text(
+                "Az AbeSweep karanténba mozgatja az alábbi felhasználói indítófájlokat. A hozzájuk tartozó folyamatok eltávolítás után is futhatnak. Visszaállításkor az indítási feladatok nem töltődnek újra automatikusan.\n\n\(names)",
+                "AbeSweep moves these user launch files to quarantine. Their processes may keep running after removal. Their launch jobs are not reloaded automatically when the files are restored.\n\n\(names)"
+            ))
+        }
+        return warnings.isEmpty ? nil : warnings.joined(separator: "\n\n")
     }
 
     func startCleanup() {
@@ -382,28 +420,33 @@ final class AppModel: ObservableObject {
     }
 
     func restoreLastSession() {
-        guard !isBusy, let session = lastSession, canRestoreLastSession else { return }
+        guard !isBusy, let session = lastSession, canAttemptRestoreLastSession else { return }
         phase = .restoring
         errorMessage = nil
-        restoreSuccessMessage = nil
+        restoreResultMessage = nil
         appendToLog(L10n.text(
             "VISSZAÁLLÍTÁS INDÍTVA | \(session.items.count) elem",
             "RESTORE STARTED | \(session.items.count) item(s)"
         ))
         Task {
             do {
-                try await cleanupService.restore(session)
-                appendToLog(L10n.text(
-                    "VISSZAÁLLÍTÁS SIKERES | Az elemek visszakerültek az eredeti helyükre",
-                    "RESTORE SUCCESSFUL | Items returned to their original locations"
-                ))
+                let result = try await cleanupService.restore(session)
+                for item in result.skipped {
+                    appendToLog(L10n.text(
+                        "KARANTÉNBAN MARADT | Az eredet nem igazolható",
+                        "LEFT IN QUARANTINE | Origin could not be verified"
+                    ) + " | \(item.path)")
+                }
+                for item in result.missing {
+                    appendToLog(L10n.text("HIÁNYZIK A KARANTÉNBÓL", "MISSING FROM QUARANTINE") + " | \(item.path)")
+                }
+                let message = Self.restoreMessage(for: result)
+                appendToLog(L10n.text("VISSZAÁLLÍTÁS EREDMÉNYE", "RESTORE RESULT")
+                    + " | " + message.replacingOccurrences(of: "\n", with: " | "))
                 lastSession = nil
                 refreshQuarantineSessions()
                 phase = .welcome
-                restoreSuccessMessage = L10n.text(
-                    "Minden karanténba helyezett elem visszakerült az eredeti helyére. Szeretnél most új vizsgálatot indítani?",
-                    "All quarantined items were returned to their original locations. Would you like to start a new scan now?"
-                )
+                restoreResultMessage = message
             } catch {
                 appendToLog(L10n.text("VISSZAÁLLÍTÁSI HIBA", "RESTORE ERROR") + " | \(error.localizedDescription)")
                 refreshQuarantineSessions()
@@ -413,12 +456,48 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func dismissRestoreSuccess() {
-        restoreSuccessMessage = nil
+    nonisolated static func restoreMessage(for result: CleanupRestoreResult) -> String {
+        let restored = L10n.itemCount(result.restored.count)
+        var details = [L10n.text("\(restored) visszaállítva.", "\(restored) restored.")]
+        if !result.missing.isEmpty {
+            let missing = L10n.itemCount(result.missing.count)
+            details.append(L10n.text("\(missing) hiányzik a karanténból.", "\(missing) missing from quarantine."))
+        }
+        switch result.hosts {
+        case .notRequested:
+            break
+        case .restored:
+            details.append(L10n.text("A hosts fájl visszaállítva.", "The hosts file was restored."))
+        case .alreadyOriginal:
+            details.append(L10n.text(
+                "A hosts fájl már az eredeti állapotban volt.",
+                "The hosts file was already in its original state."
+            ))
+        case .skipped:
+            details.append(L10n.text(
+                "A hosts fájl változatlan. A biztonságos visszaállítás feltételei nem teljesültek.",
+                "The hosts file was unchanged. It could not be safely restored."
+            ))
+        case .missing:
+            details.append(L10n.text("A hosts mentése hiányzik a karanténból.", "The hosts backup is missing from quarantine."))
+        }
+        if !result.skipped.isEmpty {
+            let skipped = L10n.itemCount(result.skipped.count)
+            let names = result.skipped.map(\.displayName).joined(separator: "\n")
+            details.append(L10n.text(
+                "\(skipped) a karanténban maradt, mert az eredetük nem volt igazolható.\n\(names)",
+                "\(skipped) left in quarantine because their origin could not be verified.\n\(names)"
+            ))
+        }
+        return details.joined(separator: "\n\n")
+    }
+
+    func dismissRestoreResult() {
+        restoreResultMessage = nil
     }
 
     func rescanAfterRestore() {
-        restoreSuccessMessage = nil
+        restoreResultMessage = nil
         scan()
     }
 
@@ -476,9 +555,7 @@ final class AppModel: ObservableObject {
     }
 
     private func readProgress(from url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(CleanupProgressState.self, from: data)
-        else { return }
+        guard let state = CleanupRunContext.readProgress(from: url) else { return }
         cleanupCompleted = state.completed
         cleanupTotal = state.total
         cleanupCurrentPath = state.currentPath
@@ -494,17 +571,9 @@ final class AppModel: ObservableObject {
     }
 
     private func appendToLog(_ message: String) {
-        guard let url = cleanupService.validatedLogURL(lastLogURL?.path),
-              let handle = try? FileHandle(forWritingTo: url)
-        else { return }
-        defer { try? handle.close() }
-        do {
-            try handle.seekToEnd()
-            let line = "\(Date().formatted(date: .numeric, time: .standard)) | \(message)\n"
-            try handle.write(contentsOf: Data(line.utf8))
-        } catch {
-            return
-        }
+        guard let url = cleanupService.validatedLogURL(lastLogURL?.path) else { return }
+        let line = "\(Date().formatted(date: .numeric, time: .standard)) | \(message)\n"
+        CleanupRunContext.appendLog(line, to: url)
     }
 
     private func present(_ error: Error) {

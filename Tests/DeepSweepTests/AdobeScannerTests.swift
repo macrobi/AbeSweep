@@ -109,8 +109,7 @@ struct AdobeScannerTests {
             items: [item],
             destination: quarantine,
             manifest: sourceManifest,
-            uid: getuid(),
-            gid: getgid()
+            uid: getuid()
         )
 
         #expect(try runShell(quarantineCommand) == 0)
@@ -403,6 +402,188 @@ struct AdobeScannerTests {
 }
 
 struct LocalizationTests {
+    @Test func remnantsOutsideTheMainAdobeFoldersAreDetectedWithoutTouchingOthers() async throws {
+        let fileManager = FileManager.default
+        let root = try makeTestFixtureRoot("Remnants")
+        defer { try? fileManager.removeItem(at: root) }
+        let expected = [
+            "Home/Library/Preferences/ByHost/com.adobe.headlightscc.UUID.plist",
+            "Home/Library/Preferences/Macromedia",
+            "Home/Library/Cookies/com.adobe.example.binarycookies",
+            "Library/Application Support/Macromedia",
+            "Library/Caches/com.adobe.example",
+            "Library/Internet Plug-Ins/AdobePDFViewer.plugin",
+            "Library/Internet Plug-Ins/AdobePDFViewerNPAPI.plugin",
+            "Library/ScriptingAdditions/Adobe Unit Types.osax",
+            "Library/Automator/Save as Adobe PDF.action",
+            "Library/PDF Services/Save as Adobe PDF.app",
+            "Users/Shared/AdobeGCInfo"
+        ]
+        let foreign = [
+            "Home/Library/Preferences/ByHost/com.example.adobe.plist",
+            "Home/Library/Cookies/com.example.binarycookies",
+            "Library/Caches/com.example",
+            "Library/Internet Plug-Ins/Example.plugin",
+            "Library/Automator/Example.action",
+            "Library/PDF Services/Example.app",
+            "Users/Shared/Adobe projects"
+        ]
+        for path in expected + foreign {
+            let url = root.appendingPathComponent(path).appendingPathComponent("content")
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: url)
+        }
+        let home = root.appendingPathComponent("Home")
+        let library = root.appendingPathComponent("Library")
+        let items = await AdobeScanner(
+            home: home, systemLibrary: library, applicationRoots: [], systemRoot: root
+        ).scan()
+        #expect(Set(items.map(\.path)) == Set(expected.map { root.appendingPathComponent($0).path }))
+        // Cookies are not temporary files.
+        #expect(items.filter { $0.category.defaultSelected }.map(\.displayName) == ["com.adobe.example"])
+
+        let service = CleanupService(
+            home: home, systemLibrary: library, applicationRoots: [], systemRoot: root,
+            quarantineBaseURLs: [root.appendingPathComponent("Quarantine")]
+        )
+        #expect(try service.validateItemsForQuarantine(items).count == expected.count)
+    }
+
+    @Test func packageReceiptsStayOutOfNewCleanupButRemainListedInLegacyQuarantine() async throws {
+        let fileManager = FileManager.default
+        let root = try makeTestFixtureRoot("PackageReceipts")
+        defer { try? fileManager.removeItem(at: root) }
+        let home = root.appendingPathComponent("Home")
+        let library = root.appendingPathComponent("Library")
+        let receipts = root.appendingPathComponent("private/var/db/receipts")
+        try fileManager.createDirectory(at: receipts, withIntermediateDirectories: true)
+        let receiptItems = [
+            ("com.adobe.acrobat.pkg.plist", ComponentScope.adobeProduct),
+            ("com.Adobe.ccxprocess.pkg.bom", .creativeCloudInfrastructure)
+        ].map { name, scope in
+            CleanupItem(
+                path: receipts.appendingPathComponent(name).path, category: .sharedComponent,
+                risk: .medium, size: 0, reason: "Legacy receipt", bundleIdentifier: nil, scope: scope
+            )
+        }
+        let unrelated = receipts.appendingPathComponent("com.example.AdobeTool.plist")
+        for url in receiptItems.map(\.url) + [unrelated] {
+            try Data().write(to: url)
+        }
+
+        let scanner = AdobeScanner(home: home, systemLibrary: library, applicationRoots: [], systemRoot: root)
+        #expect(await scanner.scan().isEmpty)
+
+        let base = root.appendingPathComponent("Quarantine")
+        let sessionRoot = base.appendingPathComponent("session")
+        let payload = sessionRoot.appendingPathComponent("payload")
+        let service = CleanupService(
+            home: home, systemLibrary: library, applicationRoots: [], systemRoot: root, quarantineBaseURLs: [base]
+        )
+        for item in receiptItems {
+            #expect(throws: CleanupError.self) { try service.validateItemsForQuarantine([item]) }
+
+            let stored = payload.appendingPathComponent(String(item.path.dropFirst()))
+            try fileManager.createDirectory(at: stored.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: stored)
+        }
+
+        let session = CleanupSession(
+            createdAt: Date(), quarantinePath: sessionRoot.path, items: receiptItems, logPath: nil
+        )
+        try JSONEncoder().encode(session).write(to: sessionRoot.appendingPathComponent("manifest.json"))
+        let record = try #require(service.discoverQuarantineRecords(in: [base]).first)
+        #expect(record.availableItemCount == 2)
+        #expect(record.session.items.map(\.path) == receiptItems.map(\.path))
+        #expect(record.session.items.map(\.scope) == receiptItems.map(\.scope))
+    }
+
+    @Test func adobeContainerRootsAreNotOfferedButTheirChildrenAre() async throws {
+        let fileManager = FileManager.default
+        let root = try makeTestFixtureRoot("AdobeRoots")
+        defer { try? fileManager.removeItem(at: root) }
+        let folders = [
+            "Home/Library/Application Support/Adobe", "Home/Library/Caches/Adobe", "Home/Library/Logs/Adobe",
+            "Library/Application Support/Adobe", "Library/Logs/Adobe", "Users/Shared/Adobe"
+        ].map { root.appendingPathComponent($0) }
+        for folder in folders {
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+
+        let home = root.appendingPathComponent("Home")
+        let library = root.appendingPathComponent("Library")
+        let scanner = AdobeScanner(home: home, systemLibrary: library, applicationRoots: [], systemRoot: root)
+        let emptyScan = await scanner.scan()
+        #expect(emptyScan.isEmpty)
+
+        let installer = folders[2].appendingPathComponent("Installer")
+        try fileManager.createDirectory(at: installer, withIntermediateDirectories: true)
+        let populatedScan = await scanner.scan()
+        #expect(populatedScan.map(\.path) == [installer.path])
+    }
+
+    @Test func explicitAdobeContainerCannotBeQuarantinedBeforeOrAfterWritingADocument() throws {
+        let fileManager = FileManager.default
+        let root = try makeTestFixtureRoot("ExplicitAdobeRoot")
+        defer { try? fileManager.removeItem(at: root) }
+        let home = root.appendingPathComponent("Home")
+        let library = root.appendingPathComponent("Library")
+        let folder = library.appendingPathComponent("Application Support/Adobe")
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let policy = AdobePathPolicy(home: home, systemLibrary: library, applicationRoots: [], systemRoot: root)
+        let identity = try #require(policy.identity(at: folder.path))
+        let item = CleanupItem(
+            path: folder.path, category: .sharedComponent, risk: .low, size: 0,
+            reason: "Test", bundleIdentifier: nil, scope: .adobeProduct, sourceIdentity: identity
+        )
+        let service = CleanupService(home: home, systemLibrary: library, applicationRoots: [], systemRoot: root)
+        #expect(throws: CleanupError.self) { try service.validateItemsForQuarantine([item]) }
+
+        let metadataDirectory = folder.appendingPathComponent(".DS_Store")
+        try fileManager.createDirectory(at: metadataDirectory, withIntermediateDirectories: false)
+        try Data("new data".utf8).write(to: metadataDirectory.appendingPathComponent("document"))
+        #expect(policy.identity(at: folder.path) == identity)
+        #expect(throws: CleanupError.self) { try service.validateItemsForQuarantine([item]) }
+    }
+
+    @Test func legacyAdobeContainerWithNewDocumentIsListedAndRestorable() throws {
+        let fileManager = FileManager.default
+        let root = try makeTestFixtureRoot("LegacyAdobeRoot")
+        defer { try? fileManager.removeItem(at: root) }
+        let home = root.appendingPathComponent("Home")
+        let library = root.appendingPathComponent("Library")
+        let folder = library.appendingPathComponent("Application Support/Adobe")
+        let base = root.appendingPathComponent("Quarantine")
+        let sessionRoot = base.appendingPathComponent("session")
+        let stored = sessionRoot.appendingPathComponent("payload").appendingPathComponent(String(folder.path.dropFirst()))
+        try fileManager.createDirectory(at: stored, withIntermediateDirectories: true)
+
+        let service = CleanupService(
+            home: home, systemLibrary: library, applicationRoots: [], systemRoot: root, quarantineBaseURLs: [base]
+        )
+        let item = CleanupItem(
+            path: folder.path, category: .sharedComponent, risk: .low, size: 0,
+            reason: "Legacy quarantine", bundleIdentifier: nil, scope: .adobeProduct
+        )
+        let session = CleanupSession(
+            createdAt: Date(), quarantinePath: sessionRoot.path, items: [item], logPath: nil
+        )
+        let manifest = sessionRoot.appendingPathComponent("manifest.json")
+        try JSONEncoder().encode(session).write(to: manifest)
+        try #require(service.discoverQuarantineRecords(in: [base]).count == 1)
+
+        let contents = Data("new data".utf8)
+        let document = stored.appendingPathComponent("new-document.txt")
+        try contents.write(to: document)
+        let records = service.discoverQuarantineRecords(in: [base])
+        #expect(records.map(\.availableItemCount) == [1])
+        let plan = try service.restorePlan(for: session)
+        #expect(plan.session.items.map(\.path) == [folder.path])
+        #expect(plan.skipped.isEmpty)
+        #expect(try Data(contentsOf: document) == contents)
+    }
+
     @Test func systemLanguageSelectsHungarianOrEnglish() {
         #expect(AppLanguage.resolve(preferredLanguages: ["hu-HU", "en-US"]) == .hungarian)
         #expect(AppLanguage.resolve(preferredLanguages: ["en-GB", "hu-HU"]) == .english)
