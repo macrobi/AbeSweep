@@ -1,6 +1,6 @@
 # Building AbeSweep
 
-The current source is **1.4 / 10404** and is not yet a verified public application release. Read [development status](DEVELOPMENT.md) before testing cleanup on a Mac.
+The current source is **1.4 / 10404**, published as a testing pre-release with a notarized DMG. Read [development status](DEVELOPMENT.md) before testing cleanup on a Mac.
 
 ## Requirements
 

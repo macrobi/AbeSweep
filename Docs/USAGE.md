@@ -1,6 +1,6 @@
 # Using AbeSweep
 
-This guide describes the current 1.4 / 10404 development source. The published DMG is the earlier 1.4 / 10400 release. The latest source still needs real-world administrator testing; see [development status](DEVELOPMENT.md).
+This guide describes the current 1.4 / 10404 development source. A [notarized 1.4 / 10404 pre-release DMG](https://github.com/macrobi/AbeSweep/releases/tag/v1.4-build10404) is available for testing alongside the earlier 1.4 / 10400 release. The latest source still needs real-world administrator testing; see [development status](DEVELOPMENT.md).
 
 ## Before cleanup
 

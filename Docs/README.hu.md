@@ -2,7 +2,7 @@
 
 Az AbeSweep ingyenes, natív macOS-segédprogram Adobe-telepítések karbantartásához. Segít áttekinteni, mi található a gépen, eltávolítani a kiválasztott összetevőket, és előkészíteni a Macet egy újratelepítésre. Saját gépen és rendszergazdai munka során egyaránt használható.
 
-Az ág jelenlegi forrása **1.4 / 10404**, még ellenőrzés alatt álló munkaverzió. A valós rendszergazdai próba és a kiadási ellenőrzés hátravan, ehhez a buildhez még nincs notarizált DMG. [Fejlesztési állapot](DEVELOPMENT.md).
+Az ág jelenlegi forrása **1.4 / 10404**. A hozzá tartozó [notarizált előzetes kiadás](https://github.com/macrobi/AbeSweep/releases/tag/v1.4-build10404) már letölthető tesztelésre. A valós rendszergazdai próba és a teljes biztonsági értékelés még hátravan; részletek a [fejlesztési jegyzetben](DEVELOPMENT.md).
 
 A korábbi hivatalos, notarizált **AbeSweep 1.4 / 10400** a [macadmin.hu](https://macadmin.hu) oldalról és a [GitHub Releases](https://github.com/macrobi/AbeSweep/releases/tag/v1.4) lapjáról tölthető le. Mindkét helyen ugyanaz a DMG található, amely **macOS 14-től**, Apple Silicon és Intel gépeken működik. A GitHubon a forráskódot böngészheted, hibát jelezhetsz vagy fejlesztési javaslatot tehetsz.
 

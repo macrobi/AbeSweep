@@ -2,7 +2,7 @@
 
 AbeSweep is a free, native macOS utility for maintaining Adobe installations. It helps you see what is installed, remove selected components and prepare a Mac for a fresh installation. You can use it on your own Mac or as part of your work as a systems administrator.
 
-The source on this branch is **1.4 / build 10404**, a development build awaiting real-world administrator testing and release verification. There is no notarized DMG for this build yet. [Development status](Docs/DEVELOPMENT.md).
+The source on this branch is **1.4 / build 10404**. Its [notarized pre-release DMG](https://github.com/macrobi/AbeSweep/releases/tag/v1.4-build10404) is available for testing. Real-world administrator testing and the complete security assessment remain unfinished; see the [development notes](Docs/DEVELOPMENT.md).
 
 Download the earlier official, notarized **AbeSweep 1.4 / build 10400** from [macadmin.hu](https://macadmin.hu) or [GitHub Releases](https://github.com/macrobi/AbeSweep/releases/tag/v1.4). Both offer the same DMG, which runs on Apple Silicon and Intel Macs with **macOS 14 or later**. This repository is where you can read the source, report a problem or suggest an improvement. [Magyar ismertető](Docs/README.hu.md).
 
